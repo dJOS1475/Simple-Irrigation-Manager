@@ -1,10 +1,13 @@
 /**
- * Irrigation Manager - Zone Child App
+ * Simple Irrigation Manager - Zone Child App
  * Platform: Hubitat
  *
- * Version: 1.6.0
+ * Version: 1.7.0
  * Author:  Derek Osborn
- * Date:    2026-12-22
+ * Date:    2026-12-30
+ *
+ * Licensed under the Apache License, Version 2.0. See
+ * https://github.com/dJOS1475/Simple-Irrigation-Manager/blob/main/LICENSE
  *
  * Controls one irrigation valve. Once a day it checks the soil and the forecast, then
  * waters or skips.
@@ -20,6 +23,7 @@
  *          closing -> fault if the valve does not report closed. It keeps trying to close.
  *
  * Changelog:
+ *   v1.7.0 (2026-12-30) - First public release, renamed Simple Irrigation Manager - Zone
  *   v1.6.0 (2026-12-22) - Supplies the reason for the parent's dashboard, and capitalises status values
  *   v1.5.3 (2026-12-22) - Status panel uses the new wording for past waterings, with wider labels
  *   v1.5.2 (2026-12-22) - Reworded "started by hand" to "started manually"
@@ -36,7 +40,7 @@
 
 import groovy.transform.Field
 
-@Field static final String APP_VERSION = "1.6.0"
+@Field static final String APP_VERSION = "1.7.0"
 
 @Field static final String IDLE     = "idle"
 @Field static final String QUEUED   = "queued"
@@ -63,14 +67,15 @@ import groovy.transform.Field
 @Field static final Map TYPICAL_RATES = [drippers: 4.0, rotors: 12.0, sprays: 40.0]
 
 definition(
-    name:           "Irrigation Manager - Zone",
+    name:           "Simple Irrigation Manager - Zone",
     namespace:      "dJOS",
     author:         "Derek Osborn",
     description:    "Waters one zone when it needs it.",
     category:       "Convenience",
-    parent:         "dJOS:Irrigation Manager",
+    parent:         "dJOS:Simple Irrigation Manager",
     iconUrl:        "",
     iconX2Url:      "",
+    importUrl:      "https://raw.githubusercontent.com/dJOS1475/Simple-Irrigation-Manager/refs/heads/main/IrrigationManager_Zone_Child.groovy",
     singleThreaded: true
 )
 

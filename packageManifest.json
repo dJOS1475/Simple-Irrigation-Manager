@@ -1,0 +1,30 @@
+{
+  "packageName": "Simple Irrigation Manager",
+  "author": "Derek Osborn",
+  "version": "1.7.0",
+  "minimumHEVersion": "2.5.0",
+  "dateReleased": "2026-12-30",
+  "releaseNotes": "v1.7.0 - First public release.",
+  "documentationLink": "https://github.com/dJOS1475/Simple-Irrigation-Manager/blob/main/README.md",
+  "licenseFile": "https://raw.githubusercontent.com/dJOS1475/Simple-Irrigation-Manager/refs/heads/main/LICENSE",
+  "apps": [
+    {
+      "id": "6e0e0d24-70d9-48da-80ff-46a81150db79",
+      "name": "Simple Irrigation Manager",
+      "namespace": "dJOS",
+      "location": "https://raw.githubusercontent.com/dJOS1475/Simple-Irrigation-Manager/refs/heads/main/IrrigationManager_Parent.groovy",
+      "required": true,
+      "oauth": false,
+      "primary": false
+    },
+    {
+      "id": "a70ddfb3-4c8f-419f-883b-34031d86fe5c",
+      "name": "Simple Irrigation Manager - Zone",
+      "namespace": "dJOS",
+      "location": "https://raw.githubusercontent.com/dJOS1475/Simple-Irrigation-Manager/refs/heads/main/IrrigationManager_Zone_Child.groovy",
+      "required": true,
+      "oauth": false,
+      "primary": false
+    }
+  ]
+}

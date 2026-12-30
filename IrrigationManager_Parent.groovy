@@ -1,10 +1,13 @@
 /**
- * Irrigation Manager - Parent App
+ * Simple Irrigation Manager - Parent App
  * Platform: Hubitat
  *
- * Version: 1.2.0
+ * Version: 1.7.0
  * Author:  Derek Osborn
- * Date:    2026-12-22
+ * Date:    2026-12-30
+ *
+ * Licensed under the Apache License, Version 2.0. See
+ * https://github.com/dJOS1475/Simple-Irrigation-Manager/blob/main/LICENSE
  *
  * Holds the settings every zone shares (weather sources, limits, notifications) and
  * decides whose turn it is to water. Each valve has its own zone child app
@@ -13,9 +16,11 @@
  * Any weather driver can be used: choose the device, then the attribute to read.
  *
  * Install this file and the child file under Apps Code, then add
- * "Irrigation Manager" from Apps > Add User App.
+ * "Simple Irrigation Manager" from Apps > Add User App.
  *
  * Changelog:
+ *   v1.7.0 (2026-12-30) - First public release, renamed Simple Irrigation Manager. Both apps now share
+ *                         a version, and hubs set to Fahrenheit get rain limits suggested in inches
  *   v1.2.0 (2026-12-22) - Added the reason for the last watering to the dashboard (needs zone app v1.6.0)
  *   v1.1.1 (2026-12-22) - The dashboard shows the actual error when a zone can't be read
  *   v1.1.0 (2026-12-22) - Added a dashboard of the forecast and all zones (needs zone app v1.4.0)
@@ -24,19 +29,18 @@
 
 import groovy.transform.Field
 
-@Field static final String APP_VERSION = "1.2.0"
+@Field static final String APP_VERSION = "1.7.0"
 
-@Field static final BigDecimal DEFAULT_RAIN_LIMIT     = 5.0
-@Field static final BigDecimal DEFAULT_HOT_RAIN_LIMIT = 10.0
 
 definition(
-    name:           "Irrigation Manager",
+    name:           "Simple Irrigation Manager",
     namespace:      "dJOS",
     author:         "Derek Osborn",
     description:    "Waters each zone when the soil is dry, skips when rain is forecast, and tops up before very hot days.",
     category:       "Convenience",
     iconUrl:        "",
     iconX2Url:      "",
+    importUrl:      "https://raw.githubusercontent.com/dJOS1475/Simple-Irrigation-Manager/refs/heads/main/IrrigationManager_Parent.groovy",
     singleInstance: true,
     singleThreaded: true
 )
@@ -48,7 +52,7 @@ preferences {
 // ── Settings page ────────────────────────────────────────────────────────────
 
 def mainPage() {
-    dynamicPage(name: "mainPage", title: "Irrigation Manager", install: true, uninstall: true) {
+    dynamicPage(name: "mainPage", title: "Simple Irrigation Manager", install: true, uninstall: true) {
         if (app.getInstallationState() != "COMPLETE") {
             section {
                 paragraph "Press <b>Done</b> to finish installing, then open this app again to add your zones."
@@ -65,7 +69,7 @@ def mainPage() {
 
         section("<b>Zones</b>") {
             app(name:      "zoneApps",
-                appName:   "Irrigation Manager - Zone",
+                appName:   "Simple Irrigation Manager - Zone",
                 namespace: "dJOS",
                 title:     "Add a zone",
                 multiple:  true)
@@ -106,10 +110,10 @@ def mainPage() {
             String unit = rainUnitText()
             input "rainLimit", "decimal",
                 title: "Skip watering when forecast rain is at or above${unit}",
-                required: true, defaultValue: DEFAULT_RAIN_LIMIT
+                required: true, defaultValue: defaultRainLimit()
             input "hotRainLimit", "decimal",
                 title: "On very hot days, skip when forecast rain is at or above${unit}",
-                required: true, defaultValue: DEFAULT_HOT_RAIN_LIMIT
+                required: true, defaultValue: defaultHotRainLimit()
             if (rainDevice && rainAttribute) {
                 paragraph sourceStatus(rainForecast())
                 String warning = rainUnitWarning()
@@ -130,7 +134,7 @@ def mainPage() {
 
         section("<b>Other</b>") {
             input "enableDebug", "bool", title: "Enable debug logging", defaultValue: false
-            paragraph "<small>Irrigation Manager version ${APP_VERSION}</small>"
+            paragraph "<small>Simple Irrigation Manager version ${APP_VERSION}</small>"
         }
     }
 }
@@ -147,7 +151,7 @@ private String dashboard() {
             problem = e.toString()
         }
         if (row == null) {
-            log.warn "Irrigation Manager: could not read zone ${zone.label}: ${problem}"
+            log.warn "Simple Irrigation Manager: could not read zone ${zone.label}: ${problem}"
             row = [name: zone.label ?: "New zone", phase: "unknown",
                    status: "⚠️ Could not read this zone: ${problem.take(200).replace('<', '&lt;')}"]
         }
@@ -231,8 +235,8 @@ private String rainUnitWarning() {
         return "⚠️ This attribute reports <b>${unit}</b>, but the limits were set for <b>${previous}</b>. " +
                "Check both limits, and any set in a zone, before pressing Done."
     }
-    if (unit != "mm") {
-        return "⚠️ The suggested limits of ${DEFAULT_RAIN_LIMIT} and ${DEFAULT_HOT_RAIN_LIMIT} are in mm, " +
+    if (unit != defaultRainUnit()) {
+        return "⚠️ The suggested limits of ${defaultRainLimit()} and ${defaultHotRainLimit()} are in ${defaultRainUnit()}, " +
                "and this attribute reports ${unit ? "<b>${unit}</b>" : 'no unit'}. Check they suit it."
     }
     return null
@@ -270,12 +274,12 @@ private Map attributeOptions(device, Closure wanted) {
 // ── Lifecycle ────────────────────────────────────────────────────────────────
 
 def installed() {
-    log.info "Irrigation Manager installed"
+    log.info "Simple Irrigation Manager installed"
     initialize()
 }
 
 def updated() {
-    log.info "Irrigation Manager updated"
+    log.info "Simple Irrigation Manager updated"
     unsubscribe()
     unschedule()
     initialize()
@@ -302,9 +306,9 @@ BigDecimal hotTemperatureSetting() {
     hotTemperature != null ? hotTemperature as BigDecimal : defaultHotTemperature()
 }
 
-BigDecimal rainLimitSetting() { rainLimit != null ? rainLimit as BigDecimal : DEFAULT_RAIN_LIMIT }
+BigDecimal rainLimitSetting() { rainLimit != null ? rainLimit as BigDecimal : defaultRainLimit() }
 
-BigDecimal hotRainLimitSetting() { hotRainLimit != null ? hotRainLimit as BigDecimal : DEFAULT_HOT_RAIN_LIMIT }
+BigDecimal hotRainLimitSetting() { hotRainLimit != null ? hotRainLimit as BigDecimal : defaultHotRainLimit() }
 
 /**
  * usable is false when there is no reading, or when it is known to be from before today.
@@ -336,7 +340,7 @@ void sendSkipped(String msg) {
 }
 
 void sendAlert(String msg) {
-    log.warn "Irrigation Manager: ${msg}"
+    log.warn "Simple Irrigation Manager: ${msg}"
     sendMessage("⚠️ ${msg}".toString())
 }
 
@@ -345,7 +349,7 @@ private void sendMessage(String msg) {
         try {
             dev.deviceNotification(msg)
         } catch (Exception e) {
-            log.warn "Irrigation Manager: could not notify ${dev.displayName}: ${e.message}"
+            log.warn "Simple Irrigation Manager: could not notify ${dev.displayName}: ${e.message}"
         }
     }
 }
@@ -377,8 +381,15 @@ def runQueue() {
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 def appButtonHandler(String button) {
-    if (button == "testNotification") sendMessage("Test: Irrigation Manager notifications are working")
+    if (button == "testNotification") sendMessage("Test: Simple Irrigation Manager notifications are working")
 }
+
+// Hubs set to Fahrenheit are assumed to measure rain in inches.
+private String defaultRainUnit() { location.temperatureScale == "F" ? "in" : "mm" }
+
+private BigDecimal defaultRainLimit() { location.temperatureScale == "F" ? 0.2 : 5.0 }
+
+private BigDecimal defaultHotRainLimit() { location.temperatureScale == "F" ? 0.4 : 10.0 }
 
 private BigDecimal defaultHotTemperature() { location.temperatureScale == "F" ? 86.0 : 30.0 }
 
@@ -390,5 +401,5 @@ private BigDecimal toNumber(value) {
 }
 
 private void logDebug(String msg) {
-    if (enableDebug) log.debug "Irrigation Manager: ${msg}"
+    if (enableDebug) log.debug "Simple Irrigation Manager: ${msg}"
 }
