@@ -4,7 +4,7 @@ Waters each zone of your garden when its soil is dry, skips when enough rain is 
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-> **Version 1.7.0**: the parent and zone apps share a version. Keep both up to date together.
+> **Version 1.8.0**: the parent and zone apps share a version. Keep both up to date together.
 
 ## Features
 
@@ -12,6 +12,8 @@ Waters each zone of your garden when its soil is dry, skips when enough rain is 
 - **Rain skip** using today's forecast rain, as an amount or a percentage chance.
 - **Hot day top-up** before very hot days, with its own soil limit, watering time and rain limit.
 - **Any weather driver**: choose the device, then the attribute to read.
+- **Winter shutdown and freeze protection** for places that freeze. Both are optional and off by default.
+- **Metric or imperial**, following your hub's temperature scale.
 - **Dashboard** of the forecast and every zone, plus a detailed status panel in each zone.
 - **Projected next watering**, learned from how fast each zone's soil dries.
 - **Recommended watering times** for dripline, individual drippers, rotating sprinklers and spray heads.
@@ -58,6 +60,7 @@ If a Rule Machine rule or another app already controls the valve, pause it first
 |---|---|---|
 | Today's forecast maximum | `forecastHigh` | `temperatureMaxToday` |
 | Today's forecast rain | `rainToday` | `fCstRainToday` (amount) or `precipChanceToday` (%) |
+| Today's forecast minimum (freeze protection only) | `forecastLow` | `temperatureMinToday` |
 | Changes on every weather update | `last_poll_Forecast` | `lastPollTime` |
 
 - If an attribute is missing, turn it on in the weather driver's preferences.
@@ -66,14 +69,39 @@ If a Rule Machine rule or another app already controls the valve, pause it first
 - Make sure the weather driver updates between midnight and your start time. A forecast from before midnight is ignored.
 - Before dawn, the Weather Underground driver may report overnight rain instead of the day ahead. Check its values around your start time.
 
+## Cold climates
+
+Open **Winter shutdown and freeze protection** on the main page. If it never freezes where you live, you can ignore it.
+
+> **These settings stop the app from watering. They don't protect pipes that have water in them.** If your area needs it, still shut off the water and drain or blow out your system before winter.
+
+**Winter shutdown** stops automatic watering in every zone, either until you turn it off or between two dates each year. Choose your hemisphere on the main page to get suggested dates, then change them to suit your local frosts:
+
+| Hemisphere | Stop watering | Start again |
+|---|---|---|
+| Northern | 15 October | 1 May |
+| Southern | 1 June | 1 September |
+
+You get a reminder when a dated shutdown starts and ends. **Water now** still works during a shutdown, so you can open valves to drain the pipes.
+
+**Freeze protection** skips watering when the forecast minimum or an outdoor sensor is at or below 3°C (37°F). This matters because soil sensors can read falsely dry when the ground freezes.
+
+- With an outdoor sensor, it also stops automatic watering if it gets too cold partway through.
+- If it has no up to date temperature, zones skip watering and alert you.
+
+## Units
+
+Hubs set to Celsius use mm, litres and cm. Hubs set to Fahrenheit use inches, US gallons and °F. Set your weather driver to the same units. If you change your hub's temperature scale later, check every limit again, because existing numbers aren't converted.
+
 ## How it decides
 
 Each zone checks once a day at its start time:
 
-1. **No soil reading, or the sensor has been silent too long:** skip and send an alert.
-2. **Soil is moist enough:** skip.
-3. **Forecast rain is at or above the limit:** skip. Very hot days use their own, higher limit.
-4. **Otherwise:** water.
+1. **Winter shutdown, or too cold:** skip, if you use those settings.
+2. **No soil reading, or the sensor has been silent too long:** skip and send an alert.
+3. **Soil is moist enough:** skip.
+4. **Forecast rain is at or above the limit:** skip. Very hot days use their own, higher limit.
+5. **Otherwise:** water.
 
 | Soil | Normal day | Very hot day |
 |---|---|---|
@@ -95,10 +123,10 @@ The percentages are the defaults, and you can change them in each zone. If the f
 ## Good to know
 
 - If the hub is off at the start time, that day's check is missed, not run late.
-- **Water now** ignores soil and rain, and uses the normal watering time.
+- **Water now** ignores soil, rain, winter shutdown and freeze protection, and uses the normal watering time.
 - Pages don't update by themselves. Press **Refresh** to see the latest.
 - The projection needs about a day of readings, assumes the soil keeps drying at the same rate, and never affects watering.
-- Recommended times are general guidance in mm and litres. Measuring your own system gives better results.
+- Recommended times are general guidance. Measuring your own system gives better results.
 
 ## Tests
 

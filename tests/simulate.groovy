@@ -73,16 +73,18 @@ abstract class Host extends Script {
     void section(String t = "", Closure c) { page << t; c() }
     void input(Map m = [:], String n, String t) { page << "${n}|${m.title}|${m.options ?: ''}".toString() }
     void paragraph(t) { page << t.toString() }
+    void href(Map m) { page << "href|${m.title}|${m.description}".toString() }
     void app(Map m) { page << "app".toString() }
 }
 class Sim {
     static List devs = []; static List zones = []; static def parent, weather, phone
     static Class pc, cc; static Map constants = [:]
+    static String scale = "C"; static def latitude = -33.9
     static def make(Class k, Map s) {
         def b = new Vars(settings: s)
         b.setVariable("settings", s); b.setVariable("log", new Lg()); b.setVariable("app", new AppInfo(cfg: s))
         b.setVariable("state", [:]); b.setVariable("atomicState", [:])
-        b.setVariable("location", [timeZone: Clock.tz, temperatureScale: "C"])
+        b.setVariable("location", [timeZone: Clock.tz, temperatureScale: scale, latitude: latitude])
         def a = k.getDeclaredConstructor().newInstance(); a.setBinding(b); a.run(); Clock.hosts << a; a
     }
     static Dev dev(String n) { def d = new Dev(displayName: n, id: devs.size() + 1); devs << d; d }
@@ -119,6 +121,7 @@ def ok = { String n, a, b -> if (a == b) pass++ else { fail++; println "FAIL ${n
 def t = { String n, Closure c -> try { c() } catch (Throwable e) { fail++; println "FAIL ${n}: ${e}"; e.stackTrace.findAll { it.fileName?.contains("Irrig") || it.fileName?.contains("simulate") }.take(4).each { println "   ${it}" } } }
 def phase = { it.getBinding().getVariable("atomicState").phase ?: "idle" }
 def V = { it.getBinding().settings.valve }
+def dash = { Sim.parent.mainPage(); Sim.parent.page.find { it.contains("<table") } }
 
 // soil, max, rain, zone settings -> minutes watered (0 = skipped)
 [[35, 25, 0, [:], 120], [35.1, 25, 0, [:], 0], [30, 25, 4.9, [:], 120], [30, 25, 5, [:], 0],
@@ -181,6 +184,51 @@ t("release details agree") { def mt = new File(root, "packageManifest.json").tex
         ok("version", src.contains("APP_VERSION = \"${m.version}\"") && src.contains("* Version: ${m.version}"), true) }
     def ps = new File(root, "IrrigationManager_Parent.groovy").text, cs = new File(root, "IrrigationManager_Zone_Child.groovy").text
     ok("parent adds this child", ps.contains("appName:   \"${m.apps[1].name}\""), true); ok("child names this parent", cs.contains("parent:         \"dJOS:${m.apps[0].name}\""), true) }
+def on = { int mo, int d, int h -> def c = Calendar.getInstance(Clock.tz); c.clear(); c.set(2027, mo - 1, d, h, 0, 0); Clock.now = c.timeInMillis }
+def north = [winterMode: "dates", winterStartMonth: "10", winterStartDay: 15L, winterEndMonth: "5", winterEndDay: 1L]
+def south = [winterMode: "dates", winterStartMonth: "6", winterStartDay: 1L, winterEndMonth: "9", winterEndDay: 1L]
+t("winter dates") {
+    [[north, [[10, 14, false], [10, 15, true], [12, 31, true], [1, 1, true], [4, 30, true], [5, 1, false], [7, 1, false]]],
+     [south, [[5, 31, false], [6, 1, true], [7, 15, true], [8, 31, true], [9, 1, false], [1, 1, false]]],
+     [[winterMode: "on"], [[1, 1, true], [7, 1, true]]], [[winterMode: "off"], [[1, 1, false], [7, 1, false]]], [[:], [[1, 1, false]]],
+     [[winterMode: "dates"], [[1, 1, false]]], [north + [winterEndMonth: "2", winterEndDay: 31L], [[1, 1, false]]], [north + [winterEndMonth: "10", winterEndDay: 15L], [[1, 1, false]]]
+    ].each { c -> Sim.reset(c[0]); c[1].each { d -> on(d[0], d[1], 12); ok("winter ${c[0]} ${d}", Sim.parent.wateringHold().winter as boolean, d[2]) } } }
+t("hemisphere suggestions") { [["south", -33.9, "June|1|September|1"], ["north", 41.9, ""], [null, null, ""], [null, 0, ""]].each { c -> Sim.latitude = c[1]; Sim.reset(); ok("hub ${c[1]}", Sim.parent.hubHemisphere(), c[0]) }
+    Sim.latitude = -33.9; Sim.reset(winterMode: "dates"); Sim.parent.winterPage(); ok("asks for hemisphere", Sim.parent.page.any { it.contains("Choose your hemisphere") }, true)
+    Sim.reset([hemisphere: "north"] + north); Sim.parent.winterPage(); ok("shows dates", Sim.parent.page.any { it.contains("from <b>15 October</b> until <b>1 May</b>") }, true)
+    Sim.parent.mainPage(); ok("summary", Sim.parent.page.any { it.contains("Shutdown from 15 October until 1 May") }, true)
+    Sim.reset(); Sim.parent.mainPage(); ok("unused", Sim.parent.page.any { it.startsWith("href|") && it.contains("Not in use") }, true); Sim.parent.winterPage() }
+t("winter shutdown on") { Sim.reset(winterMode: "on"); def z = Sim.zone("Z", 10); z.getBinding().settings.soilSensor.lastActivity = new Date(0); Sim.forecast(25, 0); Sim.to(3, 40)
+    ok("no watering, no sensor alerts", [V(z).cmds, Sim.phone.msgs], [[], []]); z.mainPage(); def p = z.page.join("\n"); ok("zone says so", p.contains("<b>Winter shutdown</b>") && p.contains("None during winter shutdown") && p.contains("Water now still works"), true)
+    def d = dash(); ok("dash says so", d.contains("Not watering automatically: winter shutdown is on") && d.contains(">Winter shutdown<") && d.contains("After winter shutdown"), true)
+    z.appButtonHandler("waterNow"); Clock.mins(5); ok("manual still opens", V(z).currentValue("valve"), "open") }
+t("winter reminders") { Sim.reset(north); on(10, 14, 9); Sim.parent.winterCheck(); ok("none early", Sim.phone.msgs.size(), 1); Sim.phone.msgs.clear(); Sim.parent.winterCheck(); ok("quiet", Sim.phone.msgs, [])
+    on(10, 15, 9); Sim.parent.winterCheck(); Sim.parent.winterCheck(); ok("start once", Sim.phone.msgs.size() == 1 && Sim.phone.msgs[0].contains("has started, until 1 May"), true)
+    Sim.phone.msgs.clear(); on(5, 1, 9); Sim.parent.winterCheck(); Sim.parent.winterCheck(); ok("end once", Sim.phone.msgs.size() == 1 && Sim.phone.msgs[0].contains("has ended"), true) }
+def frost = [freezeEnabled: true, freezeLimit: 3.0, lowAttribute: "low", lowUpdatedAttribute: "poll"]
+[[3, null, false], [3.1, null, true], [-10, null, false], [8, 3.0, false], [8, 12, true], [null, 12, true], [null, 2, false], [null, null, false]].each { c -> t("frost ${c}") {
+    Sim.reset(frost); def ps = Sim.parent.getBinding().settings; ps.lowDevice = Sim.weather; def o = Sim.dev("Out"); if (c[1] != null) { ps.outdoorSensor = o; o.set("temperature", c[1]) }
+    def z = Sim.zone("Z", 30); if (c[0] != null) { Clock.runTo(Clock.at(23, 0, 20)); Sim.weather.set("low", c[0], "°C") }; Sim.forecast(12, 0); o.lastActivity = new Date(Clock.at(23, 3, 0)); Sim.to(3, 40)
+    ok("frost ${c}", V(z).cmds, c[2] ? ["open"] : []); if (!c[2]) ok("frost told ${c}", Sim.phone.msgs.size(), 1)
+    if (c[0] == null && c[1] == null) ok("no temperature is an alert", Sim.phone.msgs[0].contains("no up to date temperature"), true); dash(); z.mainPage(); Sim.parent.winterPage() } }
+t("old readings don't count") { Sim.reset(frost); def ps = Sim.parent.getBinding().settings; ps.lowDevice = Sim.weather; Sim.weather.set("low", 15, "°C"); Sim.weather.set("poll", "old"); def o = Sim.dev("Out"); ps.outdoorSensor = o; o.set("temperature", 15)
+    def z = Sim.zone("Z", 30); Sim.to(3, 40); ok("stale temps skip", V(z).cmds, []) }
+t("cold partway") { [false, true].each { manual -> Sim.reset(frost + [lowAttribute: null]); def ps = Sim.parent.getBinding().settings, o = Sim.dev("Out"); ps.outdoorSensor = o; o.set("temperature", 8); Sim.parent.updated()
+    def z = Sim.zone("Z", 30), y = Sim.zone("Y", 30); Sim.forecast(12, 0); o.set("temperature", 7)
+    if (manual) { z.appButtonHandler("waterNow") } else Sim.to(3, 40); Clock.mins(1); o.set("temperature", 2); Clock.mins(2)
+    ok("cold stops automatic only ${manual}", V(z).currentValue("valve"), manual ? "open" : "closed")
+    if (!manual) { ok("cold message", Sim.phone.msgs[0].contains("too cold, stopped after"), true); ok("queued zone dropped", [V(y).cmds, phase(y)], [[], "idle"]) } } }
+t("freeze reminder") { Sim.reset(frost); Sim.parent.getBinding().settings.lowDevice = Sim.weather; Sim.weather.set("low", 0, "°C"); Sim.forecast(5, 0); Sim.to(9, 0); Sim.parent.winterCheck(); Sim.parent.winterCheck(); ok("freeze reminder once", Sim.phone.msgs.count { it.contains("freezing minimum of 0 °C") }, 1) }
+t("off by default") { Sim.reset(); Sim.weather.set("low", -20, "°C"); ok("no hold", Sim.parent.wateringHold().held, false); ok("nothing scheduled", Sim.parent.jobs.containsKey("winterCheck"), false) }
+t("imperial") { Sim.scale = "F"; try {
+    // 0.5 gal/h is 115.5 cubic inches over 12 x 18 inches: 0.53 in/h, so 0.9 in takes 101 minutes
+    [[[wateringType: "dripline"], 100, 50, "about 1.07 in."], [[wateringType: "drippers"], 135, 70, "2 gal per plant"], [[wateringType: "rotors"], 110, 55, "1 in."], [[wateringType: "sprays"], 35, 20, "3 in. ⚠️ That is much more"],
+     [[wateringType: "sprays", measuredRate: 0.9], 60, 30, "1.8 in."], [[wateringType: "other"], 120, 60, "depth in inches by 4"]].each { c -> Sim.reset(); def z = Sim.zone("Z", 30, c[0]); z.mainPage(); def p = z.page.join("\n")
+        ok("imperial ${c[0]}", p.contains(c[3]), true); ok("no metric ${c[0]}", (p =~ /\bmm\b|litre|\(cm\)|L\/h/).find(), false); z.appButtonHandler("useRecommended"); ok("imperial ${c[0]} minutes", [z.getBinding().settings.normalMinutes, z.getBinding().settings.hotMinutes], [c[1], c[2]]) }
+    Sim.reset(freezeEnabled: true, hotTemperature: null); ok("F defaults", [Sim.parent.hotTemperatureSetting(), Sim.parent.freezeLimitSetting()], [90.0, 37.0])
+    Sim.weather.set("forecastHigh", 25, "°C"); Sim.parent.mainPage(); ok("scale warning", Sim.parent.page.any { it.contains("in °C, but your hub uses °F") }, true)
+    } finally { Sim.scale = "C" } }
+t("no scale warning when they match") { Sim.reset(); Sim.weather.set("forecastHigh", 25, "°C"); Sim.parent.mainPage(); ok("match", Sim.parent.page.any { it.contains("but your hub uses") }, false) }
 t("closed by hand") { Sim.reset(); def z = Sim.zone("Z", 30); Sim.forecast(25, 0); Sim.to(4, 0); V(z).set("valve", "closed"); Clock.mins(2); ok("hand close", phase(z), "idle"); ok("not reopened", V(z).cmds.count("open"), 1); ok("early msg", Sim.phone.msgs[0].contains("closed early, after 30 min"), true) }
 t("buttons") { Sim.reset(); def z = Sim.zone("Z", 80); z.appButtonHandler("waterNow"); Clock.mins(5); ok("water now", V(z).currentValue("valve"), "open"); z.appButtonHandler("stopNow"); Clock.mins(1); ok("stop", [V(z).currentValue("valve"), phase(z)], ["closed", "idle"]) }
 t("pause") { Sim.reset(); def z = Sim.zone("Z", 30, [paused: true]); Sim.forecast(25, 0); Sim.to(4, 0); ok("paused", V(z).cmds, []); ok("label", z.getBinding().getVariable("app").label, "Z (Paused)") }
@@ -230,7 +278,6 @@ t("projection") { Sim.reset(); def z = Sim.zone("Z", 50, [hotEnabled: false]); d
     def other = Sim.dev("New"); other.set("humidity", 50); z.getBinding().settings.soilSensor = other; z.updated(); ok("new sensor relearns", proj(z).startsWith("Learning"), true)
     z.getBinding().settings.paused = true; ok("paused", proj(z).startsWith("None, this zone is paused"), true) }
 t("projection busy") { Sim.reset(); def z = Sim.zone("Z", 30); z.appButtonHandler("waterNow"); Clock.mins(2); ok("busy", proj(z), "Worked out after this watering") }
-def dash = { Sim.parent.mainPage(); Sim.parent.page.find { it.contains("<table") } }
 t("dashboard") { Sim.reset(); ok("hidden with no zones", dash(), null)
     def a = Sim.zone("Alpha", 30, [normalMinutes: 30L]), b = Sim.zone("beta", 30, [normalMinutes: 30L]), c = Sim.zone("Gamma", 80, [paused: true]); def d = dash()
     ["Nothing is watering", "rain ⚠️ no reading", "Never", "30%", "35%", "Tomorrow at 3:30", "Paused"].each { ok("dash ${it}", d.contains(it), true) }
@@ -244,7 +291,7 @@ t("dashboard") { Sim.reset(); ok("hidden with no zones", dash(), null)
     b.getBinding().settings.valve = null; b.getBinding().settings.soilSensor = null; Sim.parent.kids << new Object() { def id = 9; def label = null }
     d = dash(); ok("dash broken zone", d.contains("New zone") && d.contains("Could not read this zone: groovy.lang.MissingMethodException"), true) }
 t("silent zone") { Sim.reset(); Sim.parent.kids << new Object() { def id = 9; def label = "Quiet"; Map dashboardRow() { null } }; ok("returned nothing", dash().contains("returned nothing"), true); ok("logged", Lg.warns.any { it.contains("could not read zone Quiet") }, true) }
-t("versions") { Sim.reset(); def z = Sim.zone("Z", 30); z.mainPage(); Sim.parent.mainPage(); ok("zone version", z.page.any { it.contains("version 1.7.0") }, true); ok("parent version", Sim.parent.page.any { it.contains("version 1.7.0") }, true) }
+t("versions") { Sim.reset(); def z = Sim.zone("Z", 30); z.mainPage(); Sim.parent.mainPage(); ok("zone version", z.page.any { it.contains("version 1.8.0") }, true); ok("parent version", Sim.parent.page.any { it.contains("version 1.8.0") }, true) }
 t("dashboard, no weather") { Sim.reset(tempDevice: null, rainDevice: null); Sim.zone("Z", 30); ok("dash not set up", dash().contains("maximum not set up, rain not set up"), true) }
 println "${pass} passed, ${fail} failed"
 System.exit(fail ? 1 : 0)

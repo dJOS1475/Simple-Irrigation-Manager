@@ -2,7 +2,7 @@
  * Simple Irrigation Manager - Zone Child App
  * Platform: Hubitat
  *
- * Version: 1.7.0
+ * Version: 1.8.0
  * Author:  Derek Osborn
  * Date:    2026-12-30
  *
@@ -13,6 +13,7 @@
  * waters or skips.
  *
  * How it decides:
+ *   0. Winter shutdown, or too cold (set in the parent)    -> skip
  *   1. No recent soil reading                             -> skip and send an alert
  *   2. Soil is not dry, and it is not a hot day top-up    -> skip
  *   3. Forecast rain is at or above the limit             -> skip
@@ -23,6 +24,8 @@
  *          closing -> fault if the valve does not report closed. It keeps trying to close.
  *
  * Changelog:
+ *   v1.8.0 (2026-12-30) - Follows the parent's winter shutdown and freeze protection, and uses imperial
+ *                         units on hubs set to Fahrenheit
  *   v1.7.0 (2026-12-30) - First public release, renamed Simple Irrigation Manager - Zone
  *   v1.6.0 (2026-12-22) - Supplies the reason for the parent's dashboard, and capitalises status values
  *   v1.5.3 (2026-12-22) - Status panel uses the new wording for past waterings, with wider labels
@@ -40,7 +43,7 @@
 
 import groovy.transform.Field
 
-@Field static final String APP_VERSION = "1.7.0"
+@Field static final String APP_VERSION = "1.8.0"
 
 @Field static final String IDLE     = "idle"
 @Field static final String QUEUED   = "queued"
@@ -63,8 +66,14 @@ import groovy.transform.Field
     other:    "Other or not sure"
 ]
 
-// Typical delivery rates: mm per hour, or litres per hour per plant for individual drippers.
-@Field static final Map TYPICAL_RATES = [drippers: 4.0, rotors: 12.0, sprays: 40.0]
+// Typical delivery rates. Metric: mm per hour, or litres per hour per plant for individual drippers.
+// Imperial: inches per hour, or gallons per hour per plant.
+@Field static final Map METRIC_RATES   = [drippers: 4.0, rotors: 12.0, sprays: 40.0]
+@Field static final Map IMPERIAL_RATES = [drippers: 1.0, rotors: 0.5, sprays: 1.5]
+
+// Typical dripline: dripper flow, distance between drippers, distance between rows.
+@Field static final List METRIC_DRIPLINE   = [2.0, 30.0, 50.0]
+@Field static final List IMPERIAL_DRIPLINE = [0.5, 12.0, 18.0]
 
 definition(
     name:           "Simple Irrigation Manager - Zone",
@@ -92,6 +101,11 @@ def mainPage() {
             section("<b>Status</b>") {
                 paragraph statusPanel()
                 input "refreshStatus", "button", title: "Refresh"
+                Map hold = parent.wateringHold()
+                if (hold?.held && phase() == IDLE) {
+                    paragraph "❄️ <b>Not watering automatically: ${hold.text}.</b> Water now still works, for draining or testing. " +
+                              "Don't use it if pipes could be frozen."
+                }
                 if (phase() == IDLE) {
                     input "waterNow", "button", title: "Water now (${normalDuration()} min)"
                 } else {
@@ -120,19 +134,19 @@ def mainPage() {
                 title: "How does this zone water?", options: WATERING_TYPES, required: false, submitOnChange: true
             if (wateringType == "dripline") {
                 input "dripperFlow", "decimal",
-                    title: "Flow of each dripper (litres per hour)", required: false, defaultValue: 2, submitOnChange: true
+                    title: "Flow of each dripper (${imperial() ? 'gallons' : 'litres'} per hour)", required: false, defaultValue: typicalDripline()[0], submitOnChange: true
                 input "dripperSpacing", "decimal",
-                    title: "Distance between drippers along the pipe (cm)", required: false, defaultValue: 30, submitOnChange: true
+                    title: "Distance between drippers along the pipe (${imperial() ? 'inches' : 'cm'})", required: false, defaultValue: typicalDripline()[1], submitOnChange: true
                 input "rowSpacing", "decimal",
-                    title: "Distance between rows of pipe (cm)", required: false, defaultValue: 50, submitOnChange: true
+                    title: "Distance between rows of pipe (${imperial() ? 'inches' : 'cm'})", required: false, defaultValue: typicalDripline()[2], submitOnChange: true
             } else if (wateringType == "drippers") {
                 input "plantFlow", "decimal",
-                    title: "Total flow at each plant (litres per hour)", required: false,
-                    description: "Typical: ${TYPICAL_RATES.drippers}", submitOnChange: true
+                    title: "Total flow at each plant (${imperial() ? 'gallons' : 'litres'} per hour)", required: false,
+                    description: "Typical: ${typicalRate()}", submitOnChange: true
             } else if (wateringType) {
                 input "measuredRate", "decimal",
-                    title: "Measured rate, if you know it (mm per hour)", required: false,
-                    description: TYPICAL_RATES[wateringType] ? "Typical: ${TYPICAL_RATES[wateringType]}" : "", submitOnChange: true
+                    title: "Measured rate, if you know it (${imperial() ? 'inches' : 'mm'} per hour)", required: false,
+                    description: typicalRate() ? "Typical: ${typicalRate()}" : "", submitOnChange: true
             }
             if (wateringType) {
                 paragraph recommendationText()
@@ -204,13 +218,15 @@ private String statusPanel() {
     boolean hotDay  = isHotDay(temperature)
     Date heard      = soilSensor.getLastActivity()
 
+    boolean winter = parent.wateringHold()?.winter && phase() == IDLE
+
     Map rows = [:]
-    rows["Status"]       = "<b>${phaseText()}</b>"
+    rows["Status"]       = "<b>${winter ? 'Winter shutdown' : phaseText()}</b>"
     rows["Valve"]        = "${valve.currentValue('valve', true) ?: 'unknown'} (${valve.displayName})"
     rows["Last watered"] = "<b>${atomicState.lastWatered ?: 'never'}</b>"
     if (lastReason()) rows["Reason"] = lastReason()
     rows["Next check"]   = nextCheckText()
-    rows["Projected watering"] = projectionText()
+    rows["Projected watering"] = winter ? "none during winter shutdown" : projectionText()
     rows["If checked now"] = decide().text
 
     rows["Soil moisture"] = "<b>${withUnit(soilMoisture(), '%')}</b>, waters at or below ${formatNumber(dryLimitSetting())}%"
@@ -323,26 +339,34 @@ private Map projection() {
 private BigDecimal deliveryRate() {
     switch (wateringType) {
         case "dripline":
-            // Litres per hour over the area each dripper covers. 1 litre per square metre is 1 mm.
-            return positive(dripperFlow, 2.0) * 10000 / (positive(dripperSpacing, 30.0) * positive(rowSpacing, 50.0))
+            // Flow over the area each dripper covers. 1 litre per square metre is 1 mm, and 1 gallon is 231 cubic inches.
+            List typical = typicalDripline()
+            return positive(dripperFlow, typical[0]) * (imperial() ? 231 : 10000) /
+                   (positive(dripperSpacing, typical[1]) * positive(rowSpacing, typical[2]))
         case "drippers":
-            return positive(plantFlow, TYPICAL_RATES.drippers)
+            return positive(plantFlow, typicalRate())
         default:
-            return positive(measuredRate, TYPICAL_RATES[wateringType])
+            return positive(measuredRate, typicalRate())
     }
 }
+
+private boolean imperial() { location.temperatureScale == "F" }
+
+private BigDecimal typicalRate() { (imperial() ? IMPERIAL_RATES : METRIC_RATES)[wateringType] }
+
+private List typicalDripline() { imperial() ? IMPERIAL_DRIPLINE : METRIC_DRIPLINE }
 
 /** Recommended amounts and minutes. A hot day top up is half a normal watering. */
 private Map recommendation() {
     BigDecimal rate = deliveryRate()
     if (!rate) return null
     boolean perPlant = wateringType == "drippers"
-    BigDecimal low   = perPlant ? 8.0 : 20.0
-    BigDecimal high  = perPlant ? 10.0 : 25.0
+    BigDecimal low   = imperial() ? (perPlant ? 2.0 : 0.8) : (perPlant ? 8.0 : 20.0)
+    BigDecimal high  = imperial() ? (perPlant ? 2.5 : 1.0) : (perPlant ? 10.0 : 25.0)
     return [
         rate: rate, low: low, high: high,
-        unit: perPlant ? "L per plant" : "mm",
-        rateUnit: perPlant ? "L/h per plant" : "mm/h",
+        unit: imperial() ? (perPlant ? "gal per plant" : "in") : (perPlant ? "L per plant" : "mm"),
+        rateUnit: imperial() ? (perPlant ? "gal/h per plant" : "in/h") : (perPlant ? "L/h per plant" : "mm/h"),
         normal: minutesFor((low + high) / 2, rate),
         hot: minutesFor((low + high) / 4, rate)
     ]
@@ -358,11 +382,11 @@ private String recommendationText() {
     Map advice = recommendation()
     if (!advice) {
         return "To get recommended times, put a few straight-sided containers around the zone and run it for 15 minutes. " +
-               "Multiply the average depth in mm by 4 and enter it above."
+               "Multiply the average depth in ${imperial() ? 'inches' : 'mm'} by 4 and enter it above."
     }
 
     String text = "<b>Recommended: ${advice.normal} min normally, ${advice.hot} min hot day top up</b><br>" +
-                  "Aims for ${formatNumber(advice.low)} to ${formatNumber(advice.high)} ${advice.unit}, at ${oneDecimal(advice.rate)} ${advice.rateUnit}.<br>" +
+                  "Aims for ${formatNumber(advice.low)} to ${formatNumber(advice.high)} ${advice.unit}, at ${amount(advice.rate)} ${advice.rateUnit}.<br>" +
                   "Your ${normalDuration()} min setting gives about ${deliveredText(normalDuration())}."
     BigDecimal delivered = advice.rate * normalDuration() / 60
     if (delivered > advice.high * 1.5)      text += " ⚠️ That is much more than recommended."
@@ -380,7 +404,7 @@ private String recommendationText() {
 /** "27 mm" for a number of minutes, or null if the rate isn't known. */
 private String deliveredText(int minutes) {
     Map advice = recommendation()
-    return advice ? "${oneDecimal(advice.rate * minutes / 60)} ${advice.unit}" : null
+    return advice ? "${amount(advice.rate * minutes / 60)} ${advice.unit}" : null
 }
 
 private void useRecommendedTimes() {
@@ -395,6 +419,9 @@ private BigDecimal positive(value, BigDecimal fallback) {
     BigDecimal number = value != null ? value as BigDecimal : null
     return number > 0 ? number : fallback
 }
+
+/** Inches need a second decimal place. */
+private String amount(BigDecimal number) { formatNumber(number.setScale(imperial() ? 2 : 1, BigDecimal.ROUND_HALF_UP)) }
 
 private String oneDecimal(BigDecimal number) { formatNumber(number.setScale(1, BigDecimal.ROUND_HALF_UP)) }
 
@@ -531,7 +558,7 @@ def dailyCheck() {
         requestCycle(decision.minutes as int, decision.reason)
     } else if (decision.alert) {
         parent.sendAlert("${app.label}: ${decision.text}")
-    } else if (decision.rain) {
+    } else if (decision.rain || decision.cold) {
         parent.sendSkipped("${app.label}: ${decision.text}")
     }
 }
@@ -539,6 +566,14 @@ def dailyCheck() {
 /** Works out what to do now, without doing it. */
 private Map decide() {
     BigDecimal soil = soilMoisture()
+
+    // Before the soil, because sensors can read falsely dry, or go silent, when it freezes.
+    Map hold = parent.wateringHold()
+    if (hold?.held) {
+        boolean missed = !hold.winter && !hold.alert && soil != null && soil <= dryLimitSetting()
+        return [water: false, alert: hold.alert, cold: missed, text: "Skipped, ${hold.text}".toString()]
+    }
+
     if (soil == null)   return [water: false, alert: true, text: "Skipped, no reading from ${soilSensor.displayName}".toString()]
     if (soilIsStale())  return [water: false, alert: true, text: "Skipped, nothing heard from ${soilSensor.displayName} for over ${soilMaxAge()} hours".toString()]
 
@@ -585,7 +620,8 @@ private BigDecimal hotTemperatureLimit() {
 // ── Watering cycle ───────────────────────────────────────────────────────────
 
 /** Joins the queue. The parent calls beginCycle() when it is this zone's turn. */
-private void requestCycle(int minutes, String reason) {
+private void requestCycle(int minutes, String reason, boolean manual = false) {
+    atomicState.manual   = manual
     atomicState.minutes  = minutes
     atomicState.reason   = reason
     atomicState.queuedAt = now()
@@ -594,6 +630,22 @@ private void requestCycle(int minutes, String reason) {
 }
 
 boolean isQueued() { phase() == QUEUED }
+
+/** Started with Water now, which ignores the soil, rain, winter shutdown and freeze protection. */
+boolean isManual() { atomicState.manual as boolean }
+
+/** Called by the parent if it became too cold while this zone was waiting its turn. */
+void cancelQueued(String why) {
+    if (phase() != QUEUED) return
+    atomicState.phase = IDLE
+    log.info "${app.label}: not watering, ${why}"
+    addHistory("Not watered, ${why}")
+}
+
+/** Called by the parent if it gets too cold partway through. */
+void stopForCold() {
+    if (phase() == WATERING && !isManual()) endCycle("too cold")
+}
 
 boolean isWatering() { phase() in [WATERING, CLOSING] }
 
@@ -721,7 +773,7 @@ private void cycleClosed() {
     if (outcome != "failed") {
         atomicState.lastWatered = "${formatTime(atomicState.startedAt as long)} for ${minutes} min".toString()
         atomicState.lastReason  = atomicState.reason
-        String how = [stopped: "stopped after", "closed early": "valve closed early, after"][outcome] ?: "watered for"
+        String how = [stopped: "stopped after", "too cold": "too cold, stopped after", "closed early": "valve closed early, after"][outcome] ?: "watered for"
         String msg = "${app.label}: ${how} ${minutes} min (${atomicState.reason})"
         log.info msg
         parent.sendWatered(msg)
@@ -742,7 +794,7 @@ private void sendToValve(String command) {
 
 def appButtonHandler(String button) {
     if (button == "waterNow" && phase() == IDLE) {
-        requestCycle(normalDuration(), "started manually")
+        requestCycle(normalDuration(), "started manually", true)
     } else if (button == "useRecommended") {
         useRecommendedTimes()
     } else if (button == "stopNow") {

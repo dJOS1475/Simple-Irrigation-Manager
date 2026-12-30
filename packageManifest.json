@@ -1,10 +1,10 @@
 {
   "packageName": "Simple Irrigation Manager",
   "author": "Derek Osborn",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "minimumHEVersion": "2.5.0",
   "dateReleased": "2026-12-30",
-  "releaseNotes": "v1.7.0 - First public release.",
+  "releaseNotes": "v1.8.0 - Optional winter shutdown and freeze protection, hemisphere setting, and imperial units.",
   "documentationLink": "https://github.com/dJOS1475/Simple-Irrigation-Manager/blob/main/README.md",
   "licenseFile": "https://raw.githubusercontent.com/dJOS1475/Simple-Irrigation-Manager/refs/heads/main/LICENSE",
   "apps": [
